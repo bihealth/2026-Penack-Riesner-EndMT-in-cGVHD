@@ -35,9 +35,19 @@ at day 69 post-transplant.
   Slingshot/Monocle3 pseudotime trajectory analysis, and generation of
   Fig1.pdf, SFig1.pdf and suppl1-8.pdf (copy of `20250911_pseudotime.Rmd`,
   same path adjustment). Takes the Zenodo/Figshare-hosted RDS as input.
+- `analysis/sample_table.txt`, `analysis/genes_ct_revised.tsv`,
+  `analysis/20250911_sub_cluster_markers.csv` — small supporting data files
+  the two notebooks above read directly (sample metadata, a curated
+  cell-type marker gene list, and precomputed subcluster marker genes for
+  one DotPlot panel).
+- `data/cell_cycle_genes_mouse/` — mouse S-/G2M-phase gene lists used by
+  `01_qc_and_integration.Rmd` for cell-cycle scoring (tracked; see
+  `data/README.md`). The large Seurat object and CellBender matrices are
+  *not* tracked — `data/README.md` says where to put them after downloading.
 
-Large data files (`.rds`, `.h5`) are intentionally **not** version-controlled
-here; they are retrieved from Zenodo/Figshare and GEO as described above.
+Large data files (`.rds` Seurat object, `.h5` CellBender matrices) are
+intentionally **not** version-controlled here; they are retrieved from
+Zenodo/Figshare and GEO as described above.
 
 ## Samples
 

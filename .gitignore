@@ -1,9 +1,12 @@
-# Large data files are hosted on Zenodo/Figshare and GEO, not in this repo.
-*.rds
-*.h5
+# Large data (the Seurat object from Zenodo/Figshare, CellBender .h5 matrices
+# from GEO) are not committed here -- download them into data/ at run time.
+# Small reference files needed to run the scripts ARE tracked (see below).
+data/*
+!data/README.md
+!data/cell_cycle_genes_mouse/
+!data/cell_cycle_genes_mouse/*.rds
+
 *.h5ad
-analysis/data/
-data/
 *.html
 .Rproj.user/
 .Rhistory
