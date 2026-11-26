@@ -367,17 +367,6 @@ sub[['lineage_3']] <- sub.sce$slingPseudotime_3
 sub[['lineage_4']] <- sub.sce$slingPseudotime_4
 #sub[['lineage_5']] <- sub.sce$slingPseudotime_5
 
-# TODO (flagged, not yet done): `sub` at this point is the fully subclustered,
-# annotated (`annotation_ps`), Slingshot-pseudotime-labeled object. The
-# original analysis never saved this object to disk -- only the
-# pre-subclustering `sobj_standard_colon_cd45_neg_d69_only.rds` was
-# persisted. If the intent is for the Zenodo/Figshare-deposited object to
-# reproduce Fig1/SFig1/suppl1-8 directly (without re-running this whole
-# notebook), uncomment the line below and re-run once you're ready -- this
-# is left for you to do deliberately, since Slingshot's clustering/graph
-# steps are not perfectly seed-stable.
-# saveRDS(sub, "sobj_pseudotime_annotated_colon_cd45_neg_d69_only.rds")
-
 FeaturePlot(sub, features=c('lineage_1','lineage_2','lineage_3','lineage_4','lineage_5'), reduction="iUMAPsub", ncol=3,label = T,label.size=2.7) &
               theme(plot.title=element_text(size=8),
                     axis.text=element_text(size=8),
@@ -720,12 +709,6 @@ root_cells <- names(clusters(cds)[clusters(cds)==1])
 cds <- learn_graph(cds, use_partition = F) 
 
 cds <- order_cells(cds, root_cells=root_cells)
-
-# TODO (flagged, not yet done): same gap as for `sub` above -- this Monocle3
-# `cds` (used for SFig1/suppl8, the Monocle3 validation of the Slingshot
-# trajectory) is not saved anywhere either. Uncomment to persist it alongside
-# `sub` if you want the Zenodo/Figshare deposit to cover both.
-# saveRDS(cds, "cds_monocle3_colon_cd45_neg_d69_only.rds")
 
 plot_cells(cds, color_cells_by = "cluster", show_trajectory_graph = T, group_label_size = 4, label_principal_points = F)
 

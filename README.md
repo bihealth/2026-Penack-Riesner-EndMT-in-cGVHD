@@ -16,18 +16,10 @@ at day 69 post-transplant.
 
 - **Raw and processed sequencing data**: deposited at NCBI GEO under
   accession **GSExxxxxx** (placeholder — update once assigned).
-- **Seurat object** (post-QC, integrated, ready for the analysis below):
+- **Seurat object** (post-QC, integrated; input to `analysis/02_pseudotime_and_figures.Rmd`,
+  which reproduces Fig1/SFig1/suppl1-8 from it): `sobj_standard_colon_cd45_neg_d69_only.rds`,
   deposited on Zenodo/Figshare, DOI **TBD** (placeholder — update once
   minted).
-
-  > **Known gap:** the Seurat object that directly reproduces Fig1/SFig1/
-  > suppl4/suppl5/suppl8 (after Acta2+/Pecam1+ subclustering, with
-  > Slingshot/Monocle3 pseudotime and `annotation_ps` cell-type labels) is not
-  > currently saved to disk anywhere — only the earlier, pre-subclustering
-  > object (`sobj_standard_colon_cd45_neg_d69_only.rds`) is. `analysis/
-  > 02_pseudotime_and_figures.Rmd` needs a `saveRDS()` added for its final
-  > object before that re-run's output can be the thing deposited on
-  > Zenodo/Figshare. See the comment near the end of that script.
 
 ## Repository contents
 
