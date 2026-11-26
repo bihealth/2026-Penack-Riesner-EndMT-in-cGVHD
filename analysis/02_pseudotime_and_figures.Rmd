@@ -629,7 +629,47 @@ f1g
 
 ```
 
+Add additional genes. (revision)
 
+```{r add rev, fig.width=4,fig.height=10}
+
+goi <- c("Zeb1", "Zeb2", "Snai1", "Snai2", "Twist1", "Twist2", "Stat1", "Stat2", "Jak1" )
+
+temp_add_rev <- sub  %>%
+  subset(cells %in% sling_lin1 ) %>%
+  DotPlot(features=goi, dot.scale = 3, group.by="group_lin1_bins")
+
+
+add_rev <- temp_add_rev$data %>%
+  mutate(features.plot=factor(features.plot, levels=goi)) %>%
+  mutate(condition=factor(sub("_.*","",id), levels=c("syn","allo"))) %>%
+  mutate(bin=factor(sub("allo_","",sub("syn_","",id)), levels=(1:20))) %>%
+  ggplot(aes(bin, condition)) +
+  geom_point(aes(size = pct.exp, colour=avg.exp.scaled) )+
+  facet_wrap(~features.plot,ncol=1)+
+  scale_colour_gradientn(colours =rev(brewer.pal(n = 10, name = "RdBu")))+
+  scale_size(range=c(0,2.5))+
+  theme_cowplot()+
+  theme(legend.text=element_text(size=8),
+        legend.position = "bottom",
+        legend.title=element_text(size=8),
+        legend.key.width = unit(.1,"in"),
+        legend.key.height = unit(.001,"in"),
+        axis.text.x=element_blank(),
+        axis.text.y=element_text(size=8),
+        axis.title.y=element_blank(),
+        axis.title.x=element_text(size=8),
+        strip.background = element_blank(),
+        strip.text=element_text(size=8))+
+   guides(colour=guide_legend(ncol=2),
+          size=guide_legend(ncol=2))+
+  labs(x="pseudotime l1 bin")
+
+add_rev
+
+ggsave("Fig_add_rev.pdf", width=4, height=10,device = cairo_pdf)
+
+```
 
 ```{r f1f, fig.width=4,fig.height=3}
 
@@ -757,7 +797,9 @@ colData(cds)$assigned_cell_type <- dplyr::recode(colData(cds)$assigned_cell_type
                                                  "7"="7,8,10:Unknown",
                                                  "8"="7,8,10:Unknown",
                                                  "9"="2,9:Intermed_Tropo",
-                                                 "10"="7,8,10:Unknown")
+                                                 "10"="7,8,10:Unknown",
+                                                 "11"="4:Fibro_Telo",
+                                                 "12"="3:SMA")
 
 s1a <- plot_cells(cds, group_cells_by="cluster", color_cells_by="assigned_cell_type",group_label_size =2.7, show_trajectory_graph = F)+
   theme(legend.text=element_text(size=8),
@@ -862,7 +904,7 @@ plotting <- colData(cds) %>%
 library(ggpubr)
 my_comparisons <- list(c("d69_allo", "d69_syn"))
 
-s1e <- plotting %>%
+plotting %>%
   select(sample,group,tissue,time,synallo,monocle_clusters,assigned_cell_type,monocle, cell_id) %>%
   mutate(lineage1=ifelse(cell_id %in% lin1$cells, monocle,NA)) %>%
   # filter(monocle_clusters %in% c("1", "5", "2", "4", "9")) %>%
@@ -886,10 +928,9 @@ s1e <- plotting %>%
   ggtitle("")+
   labs(x=c(),y="Monocle3 pseudotime l1")
 
-s1e
 
 
-plotting %>%
+s1e <- plotting %>%
   select(sample,group,tissue,time,synallo,monocle_clusters,assigned_cell_type,monocle, cell_id) %>%
   mutate(lineage2=ifelse(cell_id %in% lin2$cells, monocle,NA)) %>%
   #filter(monocle_clusters %in% c("1", "5", "2", "4", "9")) %>%
@@ -912,6 +953,7 @@ plotting %>%
   labs(x=c())+
   ggtitle("")+
   labs(x=c(),y="Monocle3 pseudotime l2")
+s1e
 
 ggsave("suppl/suppl7.pdf", width=4, height=3,device = cairo_pdf)
 
