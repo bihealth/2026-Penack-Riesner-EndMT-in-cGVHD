@@ -18,8 +18,7 @@ at day 69 post-transplant.
   accession **GSExxxxxx** (placeholder — update once assigned).
 - **Seurat object** (post-QC, integrated; input to `analysis/02_pseudotime_and_figures.Rmd`,
   which reproduces Fig1/SFig1/suppl1-8 from it): `sobj_standard_colon_cd45_neg_d69_only.rds`,
-  deposited on Zenodo/Figshare, DOI **TBD** (placeholder — update once
-  minted).
+  deposited on Zenodo/Figshare, DOI **TBD**.
 
 ## Repository contents
 
@@ -45,9 +44,6 @@ at day 69 post-transplant.
   `data/README.md`). The large Seurat object and CellBender matrices are
   *not* tracked — `data/README.md` says where to put them after downloading.
 
-Large data files (`.rds` Seurat object, `.h5` CellBender matrices) are
-intentionally **not** version-controlled here; they are retrieved from
-Zenodo/Figshare and GEO as described above.
 
 ## Samples
 
@@ -60,7 +56,7 @@ experiment are used in this manuscript:
 | `d69_Colon_Cd45_neg_Allo_2` | allogeneic (cGVHD) | Colon, CD45- | day 69 |
 
 (A day-116 colon CD45-negative pair was generated but excluded from this
-analysis: "we saw no effect in pseudotime analysis".)
+analysis.)
 
 ## Software versions
 

@@ -3,8 +3,7 @@
 This document describes how the raw FASTQ files (deposited in GEO) were
 turned into the per-sample processed count matrices (also deposited in GEO,
 `*_filtered_seurat.h5`) that feed into `analysis/01_qc_and_integration.Rmd`.
-It is a record of what was run on the institute's HPC cluster — it is **not**
-meant to be re-executed by readers (it requires Cell Ranger, CellBender/GPU,
+It is a record of what was run on the SLURM HPC (requires Cell Ranger, CellBender/GPU,
 and cluster-local reference/probe-set files). Readers who want to reproduce
 the manuscript's figures should start from the Seurat object on
 Zenodo/Figshare and use the scripts in `analysis/`.
@@ -12,7 +11,7 @@ Zenodo/Figshare and use the scripts in `analysis/`.
 ## 1. Sequencing
 
 - **Assay**: 10x Genomics Chromium Fixed RNA Profiling (Flex) — probe-based
-  scRNA-seq, not standard 3′ polyA-captured GEX.
+  scRNA-seq.
 - **Kit**: Chromium Next GEM Single Cell Fixed RNA Sample Preparation Kit
   (10x Genomics, PN-1000414) for fixation; Chromium GEM-X Flex Single Cell
   Gene Expression kit v2 for probe hybridization/barcoding/library
