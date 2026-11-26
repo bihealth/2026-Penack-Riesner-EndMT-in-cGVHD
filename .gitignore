@@ -1,0 +1,9 @@
+# Large data files are hosted on Zenodo/Figshare and GEO, not in this repo.
+*.rds
+*.h5
+*.h5ad
+analysis/data/
+data/
+*.html
+.Rproj.user/
+.Rhistory

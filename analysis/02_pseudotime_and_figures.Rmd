@@ -1,0 +1,1017 @@
+---
+output: 
+  html_document:
+    df_print: paged
+    code_folding: hide
+    code_download: true
+    number_sections: true
+    toc: true
+    toc_float: true
+params:
+  title: "Penack data pseudotime analysis 11092025"
+title: |
+  | CUBI SCBA Single Cell Pipeline
+  | 
+  | `r params$title`
+date: "`r Sys.Date()`"
+---
+
+```{r setup}
+
+knitr::opts_chunk$set(echo = TRUE, cache=FALSE, cache.lazy=FALSE, message=FALSE, warning=FALSE)
+
+suppressPackageStartupMessages(library(Seurat))
+suppressPackageStartupMessages(library(tidyverse))
+suppressPackageStartupMessages(library(hdf5r))
+suppressPackageStartupMessages(library(DropletUtils))
+suppressPackageStartupMessages(library(slingshot))
+suppressPackageStartupMessages(library(monocle3))
+
+options(future.globals.maxSize = 48 * 1024 * 1024^2)
+
+options(knitr.duplicate.label = 'allow')
+
+dir.create("suppl", showWarnings = FALSE)
+
+```
+
+Take the cellbender integrated results from colong Cd45 negative. only one sample per group (time: d116/d69; condition: syn/allo)
+
+Reproducing this notebook: download `sobj_standard_colon_cd45_neg_d69_only.rds`
+from the Zenodo/Figshare record linked in the repo README and point
+`object_dir` at it below (original cluster path kept as a comment for
+provenance).
+
+```{r cellbender, eval=T}
+
+# original cluster path (not portable outside the institute's HPC):
+# object_dir  <- "/data/cephfs-1/work/groups/cubi/projects/2024-10-21-Penack_Mesenchymal_cells_GvHD_Miha/downstream_analysis/20250911_results/"
+object_dir  <- Sys.getenv("SEURAT_OBJECT_DIR", unset = "../data/")
+object <- "sobj_standard_colon_cd45_neg_d69_only.rds"
+
+sobj <- readRDS(file.path(object_dir,object))
+
+```
+
+
+
+
+Show clustering results with data integration.
+```{r dimplot}
+
+DimPlot(sobj, label=T,repel=T, group.by="cca_clusters", reduction="iUMAPcca")
+
+```
+
+
+Markers according to table S3 in this paper: https://www.science.org/doi/10.1126/sciadv.adp6182#supplementary-materials
+Warning: Assumed 1:1 mapping human to mouse, some genes may not be orthologous.
+
+```{r genes,fig.width=12,fig.height=6}
+
+library(RColorBrewer)
+genes_ct <- read.delim("genes_ct_revised.tsv", header=T) %>%
+  mutate(gene_mouse = paste0(substr(gene,1,1),tolower(substr(gene,2,nchar(gene))))) %>%
+  filter(!duplicated(gene_mouse))
+ 
+rgenes <- split(genes_ct, f=genes_ct$cell_type) %>%
+  lapply(function(x) x %>%
+           filter(!is.na(gene_mouse)) %>%
+          pull(gene_mouse) %>% unique())
+
+Idents(sobj) <- "cca_clusters"
+
+s1c <- DotPlot(sobj, features = rgenes, dot.scale=2.5)+ 
+  scale_colour_gradientn(colours =rev(brewer.pal(n = 10, name = "RdBu"))) + 
+  theme(text = element_text(family = "Arial"),
+        axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.text.x = element_text(size = 8, angle=90),#for facet wrap
+        strip.placement = "down",
+        axis.title = element_text(size=8,face="bold"),
+        axis.title.y.right = element_text(size = 8),
+        legend.text=element_text(size=8),
+        legend.position = "top",
+        legend.title=element_text(size=8),
+        legend.key.width = unit(.05,"in"),
+        legend.key.height = unit(.15,"in"),
+        axis.line = element_line(linewidth=1)) +
+   guides(colour=guide_legend(ncol=5),
+          size=guide_legend(ncol=5))+
+labs(x = c(), y = c())
+
+s1c
+
+```
+
+```{r modules}
+
+sobj <- AddModuleScore(sobj, features=rgenes, name=names(rgenes))
+
+```
+
+
+```{r r, fig.width=12, fig.height=8}
+
+FeaturePlot(sobj, features=c("intermediate_endoMT1", "MSC2", "proliferating3", "tip4", "pct.mito","Acta2","Pecam1"), label=T, repel = T, reduction="iUMAPcca", ncol=3)
+
+VlnPlot(sobj, features=c("intermediate_endoMT1", "MSC2", "proliferating3", "tip4", "pct.mito","Acta2","Pecam1"), flip = T,stack = T, group.by="cca_clusters")
+
+```
+
+
+Subclustering of cells that are Acta2 or Pecam1 positive.
+
+```{r subclustering, fig.width=12, fig.height=8}
+
+DefaultAssay(sobj) <- "RNA"
+
+Idents(sobj)<-"cca_clusters"
+tmp <- subset(sobj, idents = c("1","2","3","5",
+                               "7", "8", "9", "10", "13", "15","16","17","18", "19", "20", "22", "23"))
+
+acta2_pos <- Cells(tmp)[which(GetAssayData(tmp, assay="RNA", slot="data")[c("Acta2"),]>1)] 
+pecam1_pos <- Cells(tmp)[which(GetAssayData(tmp, assay="RNA", slot="data")[c("Pecam1"),]>1)] 
+
+pos <- union(acta2_pos, pecam1_pos)
+
+cells <- data.frame(cells=colnames(tmp))
+rownames(cells) <- cells$cells
+
+sub <-  AddMetaData(tmp, metadata = cells) %>%
+  subset(cells %in% pos)
+
+VlnPlot(sub, features=c("intermediate_endoMT1", "MSC2", "proliferating3", "tip4", "pct.mito","Acta2","Pecam1"), flip = T,stack = T, group.by="cca_clusters")
+
+```
+
+```{r}
+
+DefaultAssay(sub) <- "RNA"
+sub <-NormalizeData(sub, assay = "RNA", normalization.method='LogNormalize',scale.factor=10000,verbose=FALSE)
+sub <- sub %>%
+  FindVariableFeatures() %>%
+  ScaleData() %>%
+  RunPCA(verbose = F,reduction.name = "pca.sub") %>%
+  RunUMAP(dims = 1:8, reduction = "pca.sub",reduction.name = "umap.sub") 
+sub <- FindNeighbors(sub, dims = 1:8, verbose = F,reduction = "pca.sub")
+sub <- FindClusters(sub, verbose = F, resolution = 0.2, cluster.name = "sub_clusters")
+table(sub[[]]$sub_clusters)
+
+ElbowPlot(sub, reduction="pca.sub")
+DimPlot(sub, group.by = "sub_clusters", label=T, repel=T, reduction="umap.sub")+
+  ggtitle("reclustered")
+
+```
+
+Translate the gene list to gene module scores and plot them on UMAP. Intermediate score does not make much sense. 
+
+```{r modules 2}
+
+sub <- AddModuleScore(sub, features=rgenes, name=names(rgenes))
+
+```
+
+
+```{r r 2, fig.width=12, fig.height=7}
+
+FeaturePlot(sub, features=c("intermediate_endoMT1", "MSC2", "proliferating3", "tip4", "pct.mito", "Acta2", "Pecam1"), label=T, repel = T, reduction="umap.sub", ncol=4)
+
+```
+
+Look at the variation on the sample level to see if data integration would be recommended.
+```{r fff, fig.width=8, fig.height=3}
+
+DimPlot(sub, group.by="sample")
+
+```
+
+
+Integrate/batch correct the data.
+```{r integrate, eval=T}
+
+
+sub[["RNA"]] <- split(sub[["RNA"]], f = sub$sample)
+
+sub <- IntegrateLayers(
+  object = sub, method = RPCAIntegration,
+  orig.reduction = "pca.sub", new.reduction = "integrated.rpca",
+  verbose = FALSE
+)
+
+```
+
+```{r cluster int, eval=T}
+
+sub <- FindNeighbors(sub, reduction = "integrated.rpca", dims = 1:5)
+sub <- FindClusters(sub, resolution = .1, cluster.name = "sub_clusters_rpca")
+sub <- RunUMAP(sub, reduction = "integrated.rpca", dims = 1:5, reduction.name = "iUMAPsub")
+
+```
+
+```{r join, eval=T}
+
+sub <- JoinLayers(sub)
+
+```
+
+Show batch corrected results.
+
+```{r plotdim 1}
+
+DimPlot(sub, group.by = "sub_clusters_rpca", label=T, repel=T, reduction="iUMAPsub")+
+  ggtitle("reclustered")
+
+DimPlot(sub, group.by = "group", label=T, repel=T, reduction="iUMAPsub")+
+  ggtitle("reclustered")
+
+FeaturePlot(sub, features=c("pct.mito"), label=T, repel=T, reduction="iUMAPsub")+
+  ggtitle("reclustered")
+
+```
+
+
+Show MSC, endo separation in terms of gene module scores.
+```{r r 3, fig.width=12, fig.height=7}
+
+FeaturePlot(sub, features=c("intermediate_endoMT1", "MSC2", "proliferating3", "tip4", "pct.mito", "Acta2", "Pecam1"), label=T, repel = T, reduction="iUMAPsub", ncol=3)
+
+```
+
+```{r fff 2, fig.width=8, fig.height=3}
+
+DimPlot(sub, group.by="sample", reduction = "iUMAPsub")
+
+```
+
+Try to find cluster markers denovo and show top 5 per cluster.
+
+```{r markers 2,fig.width=8,fig.height=10}
+
+Idents(sub) <- "sub_clusters_rpca"
+
+# markers <- FindAllMarkers(sub, only.pos = TRUE, min.pct = 0.25,
+#                           thresh.use = 0.25,
+#                           print.bar=FALSE, verbose=FALSE)
+# 
+# write.csv(markers,'20250911_sub_cluster_markers.csv',row.names=FALSE)
+markers <- read.csv('20250911_sub_cluster_markers.csv',
+                    stringsAsFactors=FALSE)
+top5 <- markers %>%
+  group_by(cluster) %>%
+  slice_max(avg_log2FC, n=5, with_ties=F)
+
+DotPlot(sub, features = unique(top5$gene)) +
+  theme_classic() +
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5)) +
+  labs(x='',y='') +
+  coord_flip()+
+  ggtitle("top5 markers per cluster")
+
+
+```
+
+Show gene expression (list) in the batch corrected subclustered data.
+
+```{r genes 3,fig.width=12,fig.height=6}
+
+library(RColorBrewer)
+genes_ct <- read.delim("genes_ct_revised.tsv", header=T) %>%
+  mutate(gene_mouse = paste0(substr(gene,1,1),tolower(substr(gene,2,nchar(gene))))) %>%
+  filter(!duplicated(gene_mouse))
+ 
+rgenes <- split(genes_ct, f=genes_ct$cell_type) %>%
+  lapply(function(x) x %>%
+           filter(!is.na(gene_mouse)) %>%
+          pull(gene_mouse) %>% unique())
+
+Idents(sub) <- "sub_clusters_rpca"
+
+s1c <- DotPlot(sub, features = rgenes, dot.scale=2.5)+ 
+  scale_colour_gradientn(colours =rev(brewer.pal(n = 10, name = "RdBu"))) + 
+  theme(text = element_text(family = "Arial"),
+        axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.text.x = element_text(size = 8, angle=90),#for facet wrap
+        strip.placement = "down",
+        axis.title = element_text(size=8,face="bold"),
+        axis.title.y.right = element_text(size = 8),
+        legend.text=element_text(size=8),
+        legend.position = "top",
+        legend.title=element_text(size=8),
+        legend.key.width = unit(.05,"in"),
+        legend.key.height = unit(.15,"in"),
+        axis.line = element_line(linewidth=1)) +
+   guides(colour=guide_legend(ncol=5),
+          size=guide_legend(ncol=5))+
+labs(x = c(), y = c())
+
+s1c
+
+```
+Annotate
+
+0 Tips_EC
+1 Intermed_Tropho
+2 Fibro_Telo
+3 SMA
+4 Pericyte
+5 unknown
+
+```{r annotate}
+
+annotation <- c("0"="0:Tips_EC",
+              "1"="1:Intermed_Tropho",
+              "2"="2:Fibro_Telo",
+              "3"="3:SMA",
+              "4"="4:Pericyte",
+              "5"="5:Unknown")
+
+Idents(sub) <- "sub_clusters_rpca"
+
+sub <- RenameIdents(sub, annotation)
+
+sub$annotation_ps <- Idents(sub)
+Idents(sub) <- "sub_clusters_rpca"
+
+```
+
+```{r plotdim}
+
+DimPlot(sub, group.by = "annotation_ps", label=T, repel=T, reduction="iUMAPsub")+
+  ggtitle("reclustered")
+
+
+```
+
+
+Run slingshot (on the subcluster level. once the annotation is clearer can run on the cell type level). CLusters 1,6,10  are set as the starting clusters with low pseudotime.
+
+```{r lineages 2,fig.width=8,fig.height=3}
+
+sub.sce <- sub %>%
+  as.SingleCellExperiment()
+
+# colData(sub.sce)$cell_type <- as.character(sub$cell_type)
+
+reducedDim(sub.sce, "UMAP", withDimnames=TRUE) <- sub[['iUMAPsub']]@cell.embeddings
+reducedDim(sub.sce, "PCA", withDimnames=TRUE) <- sub[['pca.sub']]@cell.embeddings
+
+sub.sce  <- sub.sce %>%
+  slingshot(clusterLabels = 'sub_clusters_rpca', reducedDim = 'UMAP',start.clus = c("0"))
+
+sub[['avg_pseudotime']] <- slingAvgPseudotime(sub.sce)
+sub[['lineage_1']] <- sub.sce$slingPseudotime_1
+sub[['lineage_2']] <- sub.sce$slingPseudotime_2
+sub[['lineage_3']] <- sub.sce$slingPseudotime_3
+sub[['lineage_4']] <- sub.sce$slingPseudotime_4
+#sub[['lineage_5']] <- sub.sce$slingPseudotime_5
+
+# TODO (flagged, not yet done): `sub` at this point is the fully subclustered,
+# annotated (`annotation_ps`), Slingshot-pseudotime-labeled object. The
+# original analysis never saved this object to disk -- only the
+# pre-subclustering `sobj_standard_colon_cd45_neg_d69_only.rds` was
+# persisted. If the intent is for the Zenodo/Figshare-deposited object to
+# reproduce Fig1/SFig1/suppl1-8 directly (without re-running this whole
+# notebook), uncomment the line below and re-run once you're ready -- this
+# is left for you to do deliberately, since Slingshot's clustering/graph
+# steps are not perfectly seed-stable.
+# saveRDS(sub, "sobj_pseudotime_annotated_colon_cd45_neg_d69_only.rds")
+
+FeaturePlot(sub, features=c('lineage_1','lineage_2','lineage_3','lineage_4','lineage_5'), reduction="iUMAPsub", ncol=3,label = T,label.size=2.7) &
+              theme(plot.title=element_text(size=8),
+                    axis.text=element_text(size=8),
+                    axis.title=element_text(size=8),
+                    legend.text=element_text(size=8))
+
+ggsave("suppl/suppl1.pdf", width=8, height=3,device = cairo_pdf)
+
+```
+
+```{r lineages 3,fig.width=4,fig.height=3}
+Idents(sub) <- "sub_clusters_rpca"
+f1c <- FeaturePlot(sub,features = "avg_pseudotime",reduction = 'iUMAPsub', pt.size = 0.2, label=F) + 
+  scale_color_viridis_c(option = "plasma") + 
+  guides(colour=guide_colorbar(title="Pseudotime")) +
+  theme(text = element_text(family = "Arial"),
+        plot.title = element_text(size = 8,face="bold"),
+        axis.title = element_text(size = 8),
+        axis.text = element_text(size = 8),
+        axis.text.x = element_text(size = 8),
+        legend.text = element_text(size =8),
+        legend.title = element_text(size = 8),
+        strip.text.x = element_text(size = 8),
+        legend.position = "top",
+        legend.justification = "center") + 
+  labs(title = c(),x=c("UMAP 1"),y=c("UMAP 2")) 
+
+f1c
+
+Idents(sub) <- "annotation_ps"
+f1a <- DimPlot(sub,reduction = 'iUMAPsub', pt.size = 0.2, label=F, group.by = "annotation_ps",label.size = 2.7) + 
+  theme(text = element_text(family = "Arial"),
+        axis.title = element_text(size = 8), 
+        axis.text = element_text(size = 8),
+        axis.text.x = element_text(size = 8),
+        legend.text = element_text(size =8),
+        legend.title = element_text(size = 8),
+        strip.text.x = element_text(size = 8),
+        legend.position = "top",
+        legend.direction = "vertical",
+        legend.key.height = unit(.1,"in"))+ 
+  labs(title = c(),x=c("UMAP 1"),y=c("UMAP 2")) 
+
+f1a
+
+features <- c("Pecam1","Plvap","Cd34","Acta2","Tbx2","Fn1", "Hhlp","Tgfbr3", "Hmgbp1", "Mki67")
+Idents(sub) <- "annotation_ps"
+f1b<-DotPlot(sub, features = features,dot.scale = 2.5) + 
+  scale_colour_gradientn(colours =rev(brewer.pal(n = 10, name = "RdBu"))) +
+  guides(colour=guide_colorbar(title="Avg.Expr."),
+         size=guide_legend(title="% Expr."))+
+  theme(text = element_text(family = "Arial"),
+        axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.text.x = element_text(size = 8),#for facet wrap
+        strip.placement = "outside",
+        axis.title = element_text(size=8,face="bold"),
+        axis.title.y.right = element_text(size = 8),
+        legend.text=element_text(size=8),
+        legend.position = "top",
+        legend.title=element_text(size=8),
+        axis.line = element_line(linewidth=1),
+        legend.direction = "vertical",
+        legend.key.height = unit(.1,"in"))+
+  labs(x=c(),y=c())
+
+f1b
+
+```
+
+Compare cell-wise avg. pseudotime values between groups.
+
+```{r bw groups11, fig.width=4,fig.height=3}
+
+library(ggpubr)
+my_comparisons <- list(c("d69_allo", "d69_syn"))
+
+f1e <- sub[[]] %>% 
+  select(sample,group,tissue,time,synallo,lineage_1,sub_clusters_rpca,annotation_ps) %>%
+  filter(sub_clusters_rpca %in% c("0", "1", "2")) %>%
+  ggplot(aes(group,lineage_1))+
+    geom_violin(aes(fill=group)) +
+  geom_boxplot(width=.2)+
+  stat_compare_means(method = "wilcox.test", comparisons = my_comparisons, label = "p.format", size=2.7)+
+  coord_cartesian(ylim=c(0,35))+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.background = element_blank(),
+        strip.text=element_text(size=8),
+        axis.title=element_text(size=8),
+        legend.title=element_blank(),
+        legend.position="none")+
+  facet_wrap(~annotation_ps) +
+  scale_fill_manual(name= "Time",values = c("dodgerblue3","orange2")) +
+  labs(x=c())+
+  labs(x=c(),y="pseudotime l1")
+f1e
+
+sub[[]] %>% 
+  select(sample,group,tissue,time,synallo,lineage_2,sub_clusters_rpca,annotation_ps) %>%
+  filter(sub_clusters_rpca %in% c("0", "1", "3")) %>%
+  ggplot(aes(group,lineage_2))+
+    geom_violin(aes(fill=group)) +
+  geom_boxplot(width=.2)+
+  stat_compare_means(method = "wilcox.test", comparisons = my_comparisons, label = "p.format", size=2.7)+
+  coord_cartesian(ylim=c(0,35))+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.background = element_blank(),
+        strip.text=element_text(size=8),
+        axis.title=element_text(size=8),
+        legend.title=element_blank(),
+        legend.position="none")+
+  facet_wrap(~annotation_ps) +
+  scale_fill_manual(name= "Time",values = c("dodgerblue3","orange2")) +
+  labs(x=c())+
+  labs(x=c(),y="pseudotime l2")
+
+ggsave("suppl/suppl2.pdf", width=4, height=3,device = cairo_pdf)
+
+sub[[]] %>% 
+  select(sample,group,tissue,time,synallo,lineage_3,sub_clusters_rpca,annotation_ps) %>%
+  filter(sub_clusters_rpca %in% c("0", "1", "4", "5")) %>%
+  ggplot(aes(group,lineage_3))+
+    geom_violin(aes(fill=group)) +
+  geom_boxplot(width=.2)+
+  stat_compare_means(method = "wilcox.test", comparisons = my_comparisons, label = "p.format", size=2.7)+
+  coord_cartesian(ylim=c(0,35))+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.background = element_blank(),
+        strip.text=element_text(size=8),
+        axis.title=element_text(size=8),
+        legend.title=element_blank(),
+        legend.position="none")+
+  facet_wrap(~annotation_ps,nrow=1) +
+  scale_fill_manual(name= "Time",values = c("dodgerblue3","orange2")) +
+  labs(x=c(),y="pseudotime l3")
+
+ggsave("suppl/suppl3.pdf", width=4, height=3,device = cairo_pdf)
+
+```
+
+Compare cell-wise pseudotime lineage 1 values between groups.
+
+```{r bw groups l1 11, fig.width=4,fig.height=3}
+
+library(ggpubr)
+my_comparisons <- list(c("d69_allo", "d69_syn"))
+
+f1d <- sub[[]] %>% 
+  select(sample,group,tissue,time,synallo,lineage_1,lineage_2,lineage_3,sub_clusters) %>%
+  pivot_longer(cols=c(lineage_1,lineage_2,lineage_3), names_to="lineage", values_to="pseudotime") %>%
+  ggplot(aes(group,pseudotime))+
+    geom_violin(aes(fill=group)) +
+  geom_boxplot(width=.2)+
+  stat_compare_means(method = "wilcox.test", comparisons = my_comparisons, label = "p.format", size=2.7)+
+  coord_cartesian(ylim=c(0,35))+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.background = element_blank(),
+        strip.text=element_text(size=8),
+        axis.title=element_text(size=8),
+        legend.title=element_blank(),
+        legend.position="none")+
+  facet_wrap(~lineage) +
+  scale_fill_manual(name= "Time",values = c("dodgerblue3","orange2")) +
+  labs(x=c())
+f1d
+```
+
+```{r dotplot}
+
+add_groups <- sub[[]] %>%
+  select(cells, sample, synallo, annotation_ps, lineage_1) %>%
+  filter(!is.na(lineage_1)) %>%
+  mutate(group_annotation=paste0(synallo,"_",annotation_ps)) %>%
+  select(group_annotation) 
+
+sub <- AddMetaData(sub, metadata=add_groups )
+
+
+
+```
+
+Make 20 equaly sized bins of pseudotime lineage 1 and plot dotplot of Acta2 and Pecam1 along pseudotime bins for syn and allo.
+
+
+```{r f6a,fig.width=8,fig.height=8}
+
+# in sub[[]] make a new column with 20 equaly sized bins of pseudotime lineage 1 with quantile function 
+
+
+sub[[]] %>%
+  filter(!is.na(lineage_1)) %>%
+  mutate(lin1_bins=factor(cut_number(lineage_1, n=20, labels=F, ordered_result=T))) %>%
+  ggplot(aes(lin1_bins, fill=lin1_bins)) +geom_bar()+
+  facet_wrap(~synallo)
+
+sub[[]] %>%
+  filter(!is.na(lineage_1)) %>%
+  mutate(lin1_bins=factor(cut_number(lineage_1, n=20, labels=F, ordered_result=T))) %>%
+  ggplot(aes(lin1_bins, lineage_1)) +geom_boxplot()+
+  facet_wrap(~synallo)
+  
+lin1_bins <- sub[[]] %>%
+  filter(!is.na(lineage_1)) %>%
+  mutate(lin1_bins=factor(cut_number(lineage_1, n=20, labels=F, ordered_result=T))) %>%
+  mutate(group_lin1_bins = paste0(synallo,"_",lin1_bins)) %>%
+  select(group_lin1_bins)
+
+sub <- AddMetaData(sub, metadata=lin1_bins )
+
+Idents(sub) <- "group_lin1_bins"
+
+sling_lin1 <- sub[[]] %>%
+  filter(!is.na(lineage_1)) %>%
+  pull(cells)
+       
+temp_f6a <- sub  %>%
+  subset(cells %in% sling_lin1 ) %>%
+  DotPlot(features=c("Acta2", "Pecam1"), dot.scale = 3, group.by="group_lin1_bins")
+
+```
+
+```{r dotplot 2, fig.width=4,fig.height=3}
+
+library(cowplot)
+
+f1g <- temp_f6a$data %>%
+  mutate(features.plot=factor(features.plot, levels=c("Pecam1", "Acta2"))) %>%
+  mutate(condition=factor(sub("_.*","",id), levels=c("syn","allo"))) %>%
+  mutate(bin=factor(sub("allo_","",sub("syn_","",id)), levels=(1:20))) %>%
+  ggplot(aes(bin, condition)) +
+  geom_point(aes(size = pct.exp, colour=avg.exp.scaled) )+
+  facet_wrap(~features.plot,ncol=1)+
+  scale_colour_gradientn(colours =rev(brewer.pal(n = 10, name = "RdBu")))+
+  scale_size(range=c(0,2.5))+
+  theme_cowplot()+
+  theme(legend.text=element_text(size=8),
+        legend.position = "bottom",
+        legend.title=element_text(size=8),
+        legend.key.width = unit(.1,"in"),
+        legend.key.height = unit(.001,"in"),
+        axis.text.x=element_blank(),
+        axis.text.y=element_text(size=8),
+        axis.title.y=element_blank(),
+        axis.title.x=element_text(size=8),
+        strip.background = element_blank(),
+        strip.text=element_text(size=8))+
+   guides(colour=guide_legend(ncol=2),
+          size=guide_legend(ncol=2))+
+  labs(x="pseudotime l1 bin")
+
+f1g
+
+```
+
+
+
+```{r f1f, fig.width=4,fig.height=3}
+
+f1f <- sub[[]] %>%
+  filter(!is.na(lineage_1), sub_clusters_rpca %in% c(0,1,2)) %>%
+  arrange(lineage_1) %>%
+  mutate(rank = 1:nrow(.)) %>%
+  ggplot(aes(x = rank, color = annotation_ps, linetype=synallo ))+
+  geom_density(size = 1)+
+  # facet_wrap(~synallo)+
+  theme(panel.background = element_blank())+
+  labs(x="pseudotime lineage 1 rank", y="Density")+
+  theme(legend.position="top",
+        legend.title=element_blank(),
+        axis.title=element_text(size=8),
+        axis.text=element_text(size=8),
+        legend.text=element_text(size=8),
+        # legend.key.width = unit(.1,"in"),
+        # legend.key.height = unit(.001,"in"),
+        legend.key.size = unit(.1,"in"))+
+   guides(colour=guide_legend(ncol=2),
+          linetype=guide_legend(ncol=2))
+
+f1f
+
+```
+
+```{r f1, fig.width=8,fig.height=9}
+
+library(patchwork)
+
+(f1a+f1b+f1c) /
+  (f1d + f1e) /
+  (f1f + f1g) +
+  plot_annotation(tag_levels = 'A') & 
+  theme(plot.tag = element_text(size = 8, face = "bold",hjust = -.5, vjust = 0))
+
+ggsave("Fig1.pdf", width=8, height=9,device = cairo_pdf)
+
+```
+
+Run monocle3 on the sub object.
+```{r monocle}
+
+library(monocle3)
+# run monocle3 on the sub object
+
+cds <- new_cell_data_set(GetAssayData(sub, assay = "RNA", slot = "counts"),
+                         cell_metadata = sub[[]])
+rowData(cds)$gene_short_name <- rownames(rowData(cds))
+cds <- preprocess_cds(cds, num_dim = 7)
+cds <- align_cds(cds, alignment_group = "sample")
+cds <- reduce_dimension(cds, reduction_method = "UMAP")
+cds <- cluster_cells(cds, reduction_method = "UMAP",resolution=1e-4)
+
+# plot_cells(cds, color_cells_by = "partition", show_trajectory_graph =F, group_label_size = 4, label_principal_points = F)
+plot_cells(cds, color_cells_by = "cluster", show_trajectory_graph = F, group_label_size = 4, label_principal_points = F)
+
+```
+
+
+```{r find root cells}  
+add_clusters <- data.frame(clusters_monocle=clusters(cds), row.names = names(clusters(cds)))
+
+AddMetaData(sub, metadata=add_clusters ) %>%
+  VlnPlot(features=c("Acta2", "Pecam1"), flip=T, stack=T, group.by = "clusters_monocle")
+
+root_cells <- names(clusters(cds)[clusters(cds)==1])
+
+```
+
+
+
+
+```{r continue trajectory}
+
+cds <- learn_graph(cds, use_partition = F) 
+
+cds <- order_cells(cds, root_cells=root_cells)
+
+# TODO (flagged, not yet done): same gap as for `sub` above -- this Monocle3
+# `cds` (used for SFig1/suppl8, the Monocle3 validation of the Slingshot
+# trajectory) is not saved anywhere either. Uncomment to persist it alongside
+# `sub` if you want the Zenodo/Figshare deposit to cover both.
+# saveRDS(cds, "cds_monocle3_colon_cd45_neg_d69_only.rds")
+
+plot_cells(cds, color_cells_by = "cluster", show_trajectory_graph = T, group_label_size = 4, label_principal_points = F)
+
+plot_cells(cds, color_cells_by = "sub_clusters_rpca", label_groups_by_cluster=F, label_leaves=F, label_branch_points=F, show_trajectory_graph = F,group_label_size = 5)
+
+plot_cells(cds, color_cells_by = "pseudotime", label_groups_by_cluster=F, label_leaves=F, label_branch_points=F, show_trajectory_graph = F,group_label_size = 5)
+
+```
+
+
+```{r genes annotate, fig.width=12,fig.height=5}
+plot_genes_by_group(cds,
+                    unlist(rgenes),
+                    group_cells_by="cluster",
+                    ordering="none",
+                    axis_order = "marker_group",
+                    max.size=3)+
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8))
+
+
+
+
+```
+
+
+
+```{r reannotate monocle,fig.width=4,fig.height=3}
+
+colData(cds)$assigned_cell_type <- as.character(clusters(cds))
+
+# slingshot clusters
+# 0 Tips_EC
+# 1 Intermed_Tropo
+# 2 Fibro_Telo
+# 3 SMA
+# 4 Pericyte
+# 5 Intermediate/Unknown
+
+colData(cds)$assigned_cell_type <- dplyr::recode(colData(cds)$assigned_cell_type,
+                                                 "1"="1,5:Tips_EC",
+                                                 "2"="2,9:Intermed_Tropo",
+                                                 "3"="3:SMA",
+                                                 "4"="4:Fibro_Telo",
+                                                 "5"="1,5:Tips_EC",
+                                                 "6"="6:Pericyte",
+                                                 "7"="7,8,10:Unknown",
+                                                 "8"="7,8,10:Unknown",
+                                                 "9"="2,9:Intermed_Tropo",
+                                                 "10"="7,8,10:Unknown")
+
+s1a <- plot_cells(cds, group_cells_by="cluster", color_cells_by="assigned_cell_type",group_label_size =2.7, show_trajectory_graph = F)+
+  theme(legend.text=element_text(size=8),
+        legend.title=element_text(size=8),
+        axis.title=element_text(size=8),
+        axis.text=element_text(size=8))
+
+s1a
+
+
+```
+
+
+```{r genes 2,fig.width=4,fig.height=3}
+
+monocle_genes <- c("Pecam1","Plvap","Cd34","Acta2","Tbx2","Fn1", "Hhlp","Tgfbr3", "Hmgbp1", "Mki67")
+s1b <- plot_genes_by_group(cds,
+                    monocle_genes,
+                    group_cells_by="assigned_cell_type",
+                    ordering="none",
+                    axis_order = "marker_group",
+                    max.size=3)+
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        legend.text=element_text(size=8),
+        legend.title=element_text(size=8),
+        legend.position="top",
+        legend.key.size=unit(.05,"in"),
+        legend.direction = "vertical")+
+  labs(x=c(),y=c())+
+   guides(colour=guide_legend(ncol=2, title="Avg.Expr"),
+          size=guide_legend(ncol=2,title="% Expr."))
+
+s1b
+
+```
+
+
+```{r continue trajectory 2, fig.width=4,fig.height=3}
+
+
+s1c <- plot_cells(cds, color_cells_by = "pseudotime",label_cell_groups =F, label_principal_points=F,label_groups_by_cluster=F, label_branch_points=F, label_roots =F, label_leaves =F, show_trajectory_graph = T)+
+  theme(legend.text=element_text(size=8),
+        legend.title=element_text(size=8),
+        axis.title=element_text(size=8),
+        axis.text=element_text(size=8))
+s1c
+
+```
+
+```{r define lineages, fig.width=4,fig.height=3}
+
+lin1 <- choose_graph_segments(cds, starting_pr_node="Y_103", ending_pr_node=c("Y_35", "Y_177"), return_list=T)
+lin2 <- choose_graph_segments(cds, starting_pr_node="Y_103", ending_pr_node=c("Y_3", "Y_17"), return_list=T)
+lin3 <- choose_graph_segments(cds, starting_pr_node="Y_103", ending_pr_node="Y_79", return_list=T)
+
+colData(cds)$pt <- pseudotime(cds)
+colData(cds)$lineage_1 <- ifelse(rownames(colData(cds)) %in% lin1$cells, colData(cds)$pt, NA)
+colData(cds)$lineage_2 <- ifelse(rownames(colData(cds)) %in% lin2$cells, colData(cds)$pt, NA)
+colData(cds)$lineage_3 <- ifelse(rownames(colData(cds)) %in% lin3$cells, colData(cds)$pt, NA)
+
+plot_cells(cds, color_cells_by = "lineage_1", label_principal_points=F,label_groups_by_cluster=F, label_leaves=F, label_branch_points=F, show_trajectory_graph = F,group_label_size = 5)+
+  theme(legend.text=element_text(size=8),
+        legend.title=element_text(size=8),
+        axis.title=element_text(size=8),
+        axis.text=element_text(size=8))
+
+ggsave("suppl/suppl4.pdf", width=4, height=3,device = cairo_pdf)
+
+plot_cells(cds, color_cells_by = "lineage_2", label_principal_points=F,label_groups_by_cluster=F, label_leaves=F, label_branch_points=F, show_trajectory_graph = F,group_label_size = 5)+
+  theme(legend.text=element_text(size=8),
+        legend.title=element_text(size=8),
+        axis.title=element_text(size=8),
+        axis.text=element_text(size=8))
+
+ggsave("suppl/suppl5.pdf", width=4, height=3,device = cairo_pdf)
+
+plot_cells(cds, color_cells_by = "lineage_3", label_principal_points=F,label_groups_by_cluster=F, label_leaves=F, label_branch_points=F, show_trajectory_graph = F,group_label_size = 5)+
+  theme(legend.text=element_text(size=8),
+        legend.title=element_text(size=8),
+        axis.title=element_text(size=8),
+        axis.text=element_text(size=8))
+
+ggsave("suppl/suppl6.pdf", width=4, height=3,device = cairo_pdf)
+
+
+```
+
+Compare cell-wise avg. pseudotime values between groups.
+
+```{r bw groups, fig.width=4,fig.height=3}
+df_pseudo <- data.frame(monocle=pseudotime(cds), cell_id = names(pseudotime(cds)))
+df_clusters <- data.frame(monocle_clusters=clusters(cds), cell_id = names(clusters(cds)))
+
+plotting <- colData(cds) %>% 
+  as.data.frame() %>%
+  mutate(cell_id=rownames(.)) %>%
+  left_join(df_pseudo) %>%
+  left_join(df_clusters)
+  
+
+library(ggpubr)
+my_comparisons <- list(c("d69_allo", "d69_syn"))
+
+s1e <- plotting %>%
+  select(sample,group,tissue,time,synallo,monocle_clusters,assigned_cell_type,monocle, cell_id) %>%
+  mutate(lineage1=ifelse(cell_id %in% lin1$cells, monocle,NA)) %>%
+  # filter(monocle_clusters %in% c("1", "5", "2", "4", "9")) %>%
+  filter(!is.na(lineage1)) %>%
+  ggplot(aes(group,lineage1))+
+  geom_violin(aes(fill=group)) +
+  geom_boxplot(width=.2)+
+  stat_compare_means(method = "wilcox.test", comparisons = my_comparisons, label = "p.format", size=2.7)+
+  coord_cartesian(ylim=c(0,35))+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.background = element_blank(),
+        strip.text=element_text(size=8),
+        axis.title=element_text(size=8),
+        legend.title=element_blank(),
+        legend.position="none")+
+  facet_wrap(~assigned_cell_type) +
+  scale_fill_manual(name= "Time",values = c("dodgerblue3","orange2")) +
+  labs(x=c())+
+  ggtitle("")+
+  labs(x=c(),y="Monocle3 pseudotime l1")
+
+s1e
+
+
+plotting %>%
+  select(sample,group,tissue,time,synallo,monocle_clusters,assigned_cell_type,monocle, cell_id) %>%
+  mutate(lineage2=ifelse(cell_id %in% lin2$cells, monocle,NA)) %>%
+  #filter(monocle_clusters %in% c("1", "5", "2", "4", "9")) %>%
+  filter(!is.na(lineage2)) %>%
+  ggplot(aes(group,lineage2))+
+  geom_violin(aes(fill=group)) +
+  geom_boxplot(width=.2)+
+  stat_compare_means(method = "wilcox.test", comparisons = my_comparisons, label = "p.format", size=2.7)+
+  coord_cartesian(ylim=c(0,45))+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.background = element_blank(),
+        strip.text=element_text(size=8),
+        axis.title=element_text(size=8),
+        legend.title=element_blank(),
+        legend.position="none")+
+  facet_wrap(~assigned_cell_type) +
+  scale_fill_manual(name= "Time",values = c("dodgerblue3","orange2")) +
+  labs(x=c())+
+  ggtitle("")+
+  labs(x=c(),y="Monocle3 pseudotime l2")
+
+ggsave("suppl/suppl7.pdf", width=4, height=3,device = cairo_pdf)
+
+plotting %>%
+  select(sample,group,tissue,time,synallo,monocle_clusters,assigned_cell_type,monocle, cell_id) %>%
+  mutate(lineage3=ifelse(cell_id %in% lin3$cells, monocle,NA)) %>%
+  #filter(monocle_clusters %in% c("1", "5", "2", "4", "9")) %>%
+  filter(!is.na(lineage3)) %>%
+  ggplot(aes(group,lineage3))+
+  geom_violin(aes(fill=group)) +
+  geom_boxplot(width=.2)+
+  stat_compare_means(method = "wilcox.test", comparisons = my_comparisons, label = "p.format", size=2.7)+
+  coord_cartesian(ylim=c(0,45))+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.background = element_blank(),
+        strip.text=element_text(size=8),
+        axis.title=element_text(size=8),
+        legend.title=element_blank(),
+        legend.position="none")+
+  facet_wrap(~assigned_cell_type, nrow=1) +
+  scale_fill_manual(name= "Time",values = c("dodgerblue3","orange2")) +
+  labs(x=c())+
+  ggtitle("")+
+  labs(x=c(),y="Monocle3 pseudotime l3")
+
+ggsave("suppl/suppl8.pdf", width=4, height=3,device = cairo_pdf)
+
+```
+
+
+```{r bw groups lineages, fig.width=4,fig.height=3}
+
+s1d <- plotting %>%
+  select(sample,group,tissue,time,synallo,monocle_clusters,assigned_cell_type,monocle, cell_id) %>%
+  mutate(lineage1=ifelse(cell_id %in% lin1$cells, monocle,NA),
+         lineage2=ifelse(cell_id %in% lin2$cells, monocle,NA),
+         lineage3=ifelse(cell_id %in% lin3$cells, monocle,NA)) %>%
+  pivot_longer(cols=c(lineage1,lineage2,lineage3), names_to="lineage", values_to="monocle_pseudotime") %>%
+  ggplot(aes(group,monocle_pseudotime))+
+    geom_violin(aes(fill=group)) +
+  geom_boxplot(width=.2)+
+  stat_compare_means(method = "wilcox.test", comparisons = my_comparisons, label = "p.format", size=2.7)+
+  coord_cartesian(ylim=c(0,45))+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5, size=8),
+        axis.text.y=element_text(size=8),
+        strip.background = element_blank(),
+        strip.text=element_text(size=8),
+        axis.title=element_text(size=8),
+        legend.title=element_blank(),
+        legend.position="none")+
+  facet_wrap(~lineage) +
+  scale_fill_manual(name= "Time",values = c("dodgerblue3","orange2")) +
+  labs(x=c())+
+  ggtitle("")+
+  labs(x=c(),y="Monocle3 pseudotime")
+
+s1d
+```
+
+
+
+
+```{r s1, fig.width=8,fig.height=6}
+
+library(patchwork)
+
+(s1a+s1b+s1c) /
+  (s1d + s1e) +
+  plot_annotation(tag_levels = 'A') & 
+  theme(plot.tag = element_text(size = 8, face = "bold",hjust = -.5, vjust = 0))
+
+ggsave("SFig1.pdf", width=8, height=6,device = cairo_pdf)
+
+```
+
+
+
+
+
+```{r}
+
+sessionInfo()
+```

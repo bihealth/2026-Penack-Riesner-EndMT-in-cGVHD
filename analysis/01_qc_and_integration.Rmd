@@ -1,0 +1,343 @@
+---
+output: 
+  html_document:
+    df_print: paged
+    code_folding: hide
+    code_download: true
+    number_sections: true
+    toc: true
+    toc_float: true
+params:
+  title: "Penack data standard analysis second batch Colon Cd45 negative (Only d69 samples)"
+title: |
+  | CUBI SCBA Single Cell Pipeline
+  | 
+  | `r params$title`
+date: "`r Sys.Date()`"
+---
+
+```{r setup}
+
+knitr::opts_chunk$set(echo = TRUE, cache=FALSE, cache.lazy=FALSE, message=FALSE, warning=FALSE)
+
+suppressPackageStartupMessages(library(Seurat))
+suppressPackageStartupMessages(library(tidyverse))
+suppressPackageStartupMessages(library(hdf5r))
+suppressPackageStartupMessages(library(DropletUtils))
+
+options(future.globals.maxSize = 48 * 1024 * 1024^2)
+
+
+```
+
+
+Take cellbender results where the ambient RNA /background was removed and repeat the same analysis. We treat tissue (lung and skin and colon) and Cd45+ Cd45- samples separately. First, we analyze Colon Cd45- at day69 (we exclude d116 because we saw no effect in pseudotime analysis).
+
+Reproducing this notebook: download the two `*_filtered_seurat.h5` processed
+files for `d69_Colon_Cd45_neg_Syn_1` and `d69_Colon_Cd45_neg_Allo_2` from the
+GEO record (see `../docs/raw_data_processing.md`) into a local directory and
+point `cb_output` at it below (original cluster path kept as a comment for
+provenance).
+
+```{r cellbender, eval=T}
+
+# original cluster path (not portable outside the institute's HPC):
+# cb_output <- "/data/cephfs-1/work/groups/cubi/projects/2024-10-21-Penack_Mesenchymal_cells_GvHD_Miha/both_runs/cellbender/cellbender/"
+cb_output <- Sys.getenv("CELLBENDER_DIR", unset = "../data/processed/")
+cb_files <- list.files(cb_output, pattern="*_filtered_seurat.*h5$", recursive = T, full.names = T)
+names(cb_files) <- sub("_filtered.*","",sub(".*\\/","",sub("\\/sample.*","",cb_files)))
+keep_files <- which(grepl("d69_Colon_Cd45_neg", names(cb_files)))
+
+sobjs <- lapply(names(cb_files)[keep_files], function(x) Read10X_h5(cb_files[[x]]) %>% 
+                  CreateSeuratObject(project = x,
+                                     assay='RNA',min.cells=0,min.features=0))
+
+sobj_cb <- merge(sobjs[[1]],sobjs[2:length(sobjs)], add.cell.ids = names(cb_files)[keep_files], project="Penack") %>% 
+  JoinLayers(assay = "RNA")
+
+```
+
+
+```{r rank all genes cellbender, eval=T}
+
+genes <- rowMeans(GetAssayData(sobj_cb, assay = "RNA", layer = "counts"), na.rm = T) %>%
+  tibble::as_tibble(rownames = "genes") %>%
+  slice_max(value, n = 20, with_ties = F) %>%
+  pull("genes")
+
+tmp <- GetAssayData(sobj_cb, assay="RNA", layer="counts")
+
+l_hb <- sapply(genes, function(x) tmp[x,which(tmp[x,] >0)])
+len <- sapply(l_hb, function(x) length(x))
+len <- which(len>1)
+l_hb<-l_hb[len]
+hb_df <- lapply(names(l_hb), function(x) data.frame(gene=x,drop=names(l_hb[[x]]),counts=l_hb[[x]])) %>%
+  bind_rows()
+
+tot_counts_per_drop <- data.frame(drop= colnames(tmp), tot_counts_per_drop=colSums(tmp))
+
+hb_df %>%
+  left_join(tot_counts_per_drop) %>%
+  mutate(perc_tot_count_per_cell=counts / tot_counts_per_drop*100) %>%
+  mutate(gene=factor(gene, levels=rev(genes))) %>%
+  ggplot(aes(gene, perc_tot_count_per_cell, colour=gene))+
+  #geom_violin()+
+  geom_boxplot(outlier.shape=NA)+
+  geom_point(position=position_jitterdodge(jitter.width = 2), shape=1, size=.5)+
+  coord_flip()+
+  theme(legend.position = "none")+
+  ggtitle("top 20 genes by average expression - cellbender")
+
+```
+
+Look at basic stats after cellbender. 
+
+```{r basic stats}
+
+sample_table <- read.delim("sample_table.txt", header=T)
+
+md <- sobj_cb[[]] %>%
+  mutate(sample=orig.ident) %>% 
+  left_join(sample_table)
+
+sobj_cb <- AddMetaData(sobj_cb, metadata = md)
+
+sobj_cb[['pct.mito']] <- PercentageFeatureSet(sobj_cb, pattern='^mt-')
+
+sobj_cb[[]] %>%
+  dplyr::group_by(sample) %>%
+  dplyr::summarise(ncells=n(),
+                   nGene=median(nFeature_RNA),
+                   nUMI=median(nCount_RNA),
+                   pct.mito=mean(pct.mito))
+
+ggplot(sobj_cb[[]] %>%
+         dplyr::select(sample, nCount_RNA, nFeature_RNA,
+                       pct.mito) %>%
+         gather(metric,value,-sample),
+       aes(x=sample,y=value,fill=sample)) +
+  geom_boxplot(outlier.size=.5) +
+  facet_wrap(~metric,ncol=4,scales='free_y') +
+  theme_classic() +
+  theme(axis.text.x=element_blank(), legend.position = "bottom")
+
+ggplot(sobj_cb[[]] %>% dplyr::arrange(pct.mito),
+       aes(x=nCount_RNA,y=nFeature_RNA,color=pct.mito)) +
+  geom_point()  +
+  theme_classic()
+
+
+```
+
+Do standard Seurat processing and try to find clusters. Use a cutoff of pct.mito<10, nGenesPerCell>500 and nGenesPerCell<7000. Include genes that are detected in at least 1 cell. 
+```{r, eval=T}
+
+mito_cutoff <- 10
+nFeature_cutoff <- 7000
+
+sobj <- CreateSeuratObject(counts=GetAssayData(sobj_cb, assay="RNA",layer="counts"),min.cells=1,min.features=500,meta.data=sobj_cb[[]])
+sobj <- sobj %>%
+  subset((pct.mito < mito_cutoff) & (nFeature_RNA < nFeature_cutoff))
+
+sobj[[]] %>%
+  dplyr::group_by(sample) %>%
+  dplyr::summarise(ncells=n(),
+                   nGene=median(nFeature_RNA),
+                   nUMI=median(nCount_RNA),
+                   pct.mito=mean(pct.mito))
+
+sobj[[]] %>%
+  dplyr::summarise(ncells=n(),
+                   nGene=median(nFeature_RNA),
+                   nUMI=median(nCount_RNA),
+                   pct.mito=mean(pct.mito))
+
+```
+
+```{r cluster,eval=T}
+# mouse cell-cycle gene lists (mouse orthologs of Seurat::cc.genes' S/G2M sets).
+# original cluster path (not portable): ~/work/sc-batch-analysis/mouse_rds/{g2m,s}_genes_mouse.rds
+# Provide your own mouse ortholog lists at this path, or set CC_GENES_DIR.
+cc_genes_dir <- Sys.getenv("CC_GENES_DIR", unset = "../data/cell_cycle_genes_mouse/")
+g2m.genes <- readRDS(file.path(cc_genes_dir, "g2m_genes_mouse.rds"))
+s.genes <- readRDS(file.path(cc_genes_dir, "s_genes_mouse.rds"))
+
+s.genes<-s.genes[s.genes %in% rownames(sobj_cb)]
+g2m.genes<-g2m.genes[g2m.genes %in% rownames(sobj_cb)]
+
+sobj <- subset(sobj, (pct.mito < mito_cutoff) & (nFeature_RNA < nFeature_cutoff) )
+sobj <- NormalizeData(sobj, normalization.method='LogNormalize',scale.factor=10000,verbose=FALSE)
+sobj <- FindVariableFeatures(sobj,selection.method='vst',nfeatures=2000,verbose=FALSE) 
+sobj <- CellCycleScoring(sobj, s.features = s.genes, g2m.features = g2m.genes, set.ident = F)
+sobj <- ScaleData(sobj, vars.to.regress=c('S.Score','G2M.Score'),verbose=FALSE) 
+sobj <- RunPCA(sobj, features = VariableFeatures(sobj))
+
+sobj <- FindNeighbors(sobj, dims=1:15,verbose=FALSE)
+sobj <- RunUMAP(sobj, dims=1:15,verbose=FALSE,reduction.name = "UMAPstandard") 
+sobj <- FindClusters(sobj, resolution=.6, verbose=FALSE, cluster.name = "nonint_clusters")
+```
+
+Show elbow plot to determine the data dimensionality. 
+Also show clusters and colour by cell cycle phase and by sample.
+```{r}
+
+
+DefaultAssay(sobj) <- "RNA"
+Idents(sobj) <- "nonint_clusters"
+ElbowPlot(sobj)
+
+DimPlot(sobj, group.by = "Phase",reduction = "UMAPstandard")
+DimPlot(sobj, group.by = "sample",reduction = "UMAPstandard")
+DimPlot(sobj, group.by = "group",reduction = "UMAPstandard")
+DimPlot(sobj, group.by = "time",reduction = "UMAPstandard")
+DimPlot(sobj, group.by = "synallo",reduction = "UMAPstandard")
+FeaturePlot(sobj,features = c("pct.mito"),reduction = "UMAPstandard")
+DimPlot(sobj,label=T,repel=T,reduction = "UMAPstandard", group.by = "nonint_clusters")
+
+```
+
+Try to find cluster markers denovo and show top 5 genes per cluster.
+
+```{r markers,fig.width=8,fig.height=15}
+
+Idents(sobj) <- "nonint_clusters"
+
+markers <- FindAllMarkers(sobj, only.pos = TRUE, min.pct = 0.25,
+                          thresh.use = 0.25,
+                          print.bar=FALSE, verbose=FALSE)
+
+write.csv(markers,'250911_cluster_markers_colon_cd45_neg.csv',row.names=FALSE)
+markers <- read.csv('250911_cluster_markers_colon_cd45_neg.csv',
+                    stringsAsFactors=FALSE)
+top5 <- markers %>%
+  group_by(cluster) %>%
+  slice_max(avg_log2FC, n=5, with_ties=F)
+
+DotPlot(sobj, features = unique(top5$gene)) +
+  theme_classic() +
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5)) +
+  labs(x='',y='') +
+  coord_flip()+
+  ggtitle("top5 markers per cluster")
+
+
+
+```
+
+```{r show table}
+library(DT)
+markers %>%
+  dplyr::mutate_if(is.numeric, signif,2) %>%
+  DT::datatable(rownames=FALSE, extensions = 'Buttons',
+                options = list(dom='frtBip', buttons = c('csv')))
+```
+
+Integrate the data.
+```{r integrate, eval=T}
+
+sobj[["RNA"]] <- split(sobj[["RNA"]], f = sobj$group)
+
+sobj <- IntegrateLayers(
+  object = sobj, method = CCAIntegration,
+  orig.reduction = "pca", new.reduction = "integrated.cca",
+  verbose = FALSE
+)
+
+
+
+```
+
+```{r cluster int, eval=T}
+
+sobj <- FindNeighbors(sobj, reduction = "integrated.cca", dims = 1:15)
+sobj <- FindClusters(sobj, resolution = .5,cluster.name = "cca_clusters")
+sobj <- RunUMAP(sobj, reduction = "integrated.cca", dims = 1:15, reduction.name = "iUMAPcca")
+
+
+```
+
+```{r join, eval=T}
+
+sobj <- JoinLayers(sobj)
+
+```
+
+```{r int dims,fig.width=15,fig.height=6}
+
+p1 <- DimPlot(sobj, group.by = "cca_clusters", reduction="iUMAPcca",label=T,repel=T)
+p2 <- DimPlot(sobj, group.by = "group", reduction="iUMAPcca",label=T,repel=T)
+
+p1 | p2
+
+
+p3 <- DimPlot(sobj, group.by = "Phase", reduction="iUMAPcca",label=T,repel=T)
+p4 <- DimPlot(sobj, group.by = "sample", reduction="iUMAPcca",label=T,repel=T)
+
+p3 | p4
+
+p5 <- DimPlot(sobj, group.by = "time", reduction="iUMAPcca",label=T,repel=T)
+p6 <- DimPlot(sobj, group.by = "synallo", reduction="iUMAPcca",label=T,repel=T)
+
+p5 | p6
+
+p7 <- FeaturePlot(sobj,features = c("pct.mito", "pct.ribo"),reduction = "iUMAPcca")
+
+p7
+
+```
+
+```{r markers cca,fig.width=8,fig.height=15}
+
+DefaultAssay(sobj) <- "RNA"
+Idents(sobj) <- "cca_clusters"
+
+markers <- FindAllMarkers(sobj, only.pos = TRUE, min.pct = 0.25,
+                          thresh.use = 0.25,
+                          print.bar=FALSE, verbose=FALSE)
+
+write.csv(markers,'250911_cluster_markers_cca_colon_cd45_neg.csv',row.names=FALSE)
+markers <- read.csv('250911_cluster_markers_cca_colon_cd45_neg.csv',
+                    stringsAsFactors=FALSE)
+top5 <- markers %>%
+  group_by(cluster) %>%
+  slice_max(avg_log2FC, n=5, with_ties=F)
+
+DotPlot(sobj, features = unique(top5$gene)) +
+  theme_classic() +
+  theme(axis.text.x=element_text(angle=90,hjust=1,vjust=.5)) +
+  labs(x='',y='') +
+  coord_flip()+
+  ggtitle("top5 markers per cluster")
+
+
+
+```
+
+```{r show table cca}
+
+library(DT)
+markers %>%
+  dplyr::mutate_if(is.numeric, signif,2) %>%
+  DT::datatable(rownames=FALSE, extensions = 'Buttons',
+                options = list(dom='frtBip', buttons = c('csv')))
+```
+
+
+
+```{r save}
+
+saveRDS(sobj,"sobj_standard_colon_cd45_neg_d69_only.rds")
+
+```
+
+```{r seuratdisk prepare, eval=T}
+
+sobj[["RNA"]] <- as(sobj[["RNA"]], "Assay")
+saveRDS(sobj, "sobj_standard_colon_cd45_neg_d69_only.rds")
+
+```
+
+```{r}
+
+sessionInfo()
+```

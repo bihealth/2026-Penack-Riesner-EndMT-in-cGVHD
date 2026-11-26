@@ -1,0 +1,15 @@
+sample	group	tissue	time	synallo	Cd45_status
+d69_Colon_Cd45_neg_Syn_1	d69_syn	Colon	d69	syn	neg
+d69_Colon_Cd45_neg_Allo_2	d69_allo	Colon	d69	allo	neg
+d116_Colon_Cd45_neg_Syn_3	d116_syn	Colon	d116	syn	neg
+d116_Colon_Cd45_neg_Allo_4	d116_allo	Colon	d116	allo	neg
+d69_Lung_Cd45_pos_Syn_5	d69_syn	lung	d69	syn	pos
+d69_Lung_Cd45_pos_Allo_6	d69_allo	lung	d69	allo	pos
+d116_Lung_Cd45_pos_Syn_7	d116_syn	lung	d116	syn	pos
+d116_Lung_Cd45_pos_Allo_8	d116_allo	lung	d116	allo	pos
+d69_Colon_Cd45_pos_Syn_9	d69_syn	Colon	d69	syn	pos
+d69_Colon_Cd45_pos_Allo_10	d69_allo	Colon	d69	allo	pos
+d116_Colon_Cd45_pos_Syn_11	d116_syn	Colon	d116	syn	pos
+d116_Colon_Cd45_pos_Allo_12	d116_allo	Colon	d116	allo	pos
+d69_Skin_Cd45_pos_Syn_13	d69_syn	skin	d69_syn	syn	pos
+d69_Skin_Cd45_pos_Allo_14	d69_allo	skin	d69_allo	allo	pos
