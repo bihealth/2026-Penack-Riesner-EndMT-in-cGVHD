@@ -45,8 +45,8 @@ provenance).
 ```{r cellbender, eval=T}
 
 # original cluster path (not portable outside the institute's HPC):
-# object_dir  <- "/data/cephfs-1/work/groups/cubi/projects/2024-10-21-Penack_Mesenchymal_cells_GvHD_Miha/downstream_analysis/20250911_results/"
-object_dir  <- Sys.getenv("SEURAT_OBJECT_DIR", unset = "../data/")
+object_dir  <- "/data/cephfs-1/work/groups/cubi/projects/2024-10-21-Penack_Mesenchymal_cells_GvHD_Miha/downstream_analysis/20250911_results/"
+# object_dir  <- Sys.getenv("SEURAT_OBJECT_DIR", unset = "../data/")
 object <- "sobj_standard_colon_cd45_neg_d69_only.rds"
 
 sobj <- readRDS(file.path(object_dir,object))
@@ -791,15 +791,15 @@ colData(cds)$assigned_cell_type <- dplyr::recode(colData(cds)$assigned_cell_type
                                                  "1"="1,5:Tips_EC",
                                                  "2"="2,9:Intermed_Tropo",
                                                  "3"="3:SMA",
-                                                 "4"="4:Fibro_Telo",
+                                                 "4"="4,11:Fibro_Telo",
                                                  "5"="1,5:Tips_EC",
-                                                 "6"="6:Pericyte",
-                                                 "7"="7,8,10:Unknown",
-                                                 "8"="7,8,10:Unknown",
+                                                 "6"="6,10:Pericyte",
+                                                 "7"="7,8,12:Unknown",
+                                                 "8"="7,8,12:Unknown",
                                                  "9"="2,9:Intermed_Tropo",
-                                                 "10"="7,8,10:Unknown",
-                                                 "11"="4:Fibro_Telo",
-                                                 "12"="3:SMA")
+                                                 "10"="6,10:Pericyte",
+                                                 "11"="4,11:Fibro_Telo",
+                                                 "12"="7,8,12:Unknown")
 
 s1a <- plot_cells(cds, group_cells_by="cluster", color_cells_by="assigned_cell_type",group_label_size =2.7, show_trajectory_graph = F)+
   theme(legend.text=element_text(size=8),
@@ -850,11 +850,40 @@ s1c
 
 ```
 
+Plot nodes to get lineages.
+```{r}
+
+node_coords <- as.data.frame(t(principal_graph_aux(cds)[["UMAP"]]$dp_mst))
+colnames(node_coords) <- c("UMAP_1", "UMAP_2")
+node_coords$node <- rownames(node_coords)
+
+
+p <- plot_cells(
+  cds,
+  color_cells_by = "pseudotime",
+  label_cell_groups = FALSE,
+  label_leaves = FALSE,
+  label_branch_points = FALSE
+) +
+  geom_point(
+    data = node_coords,
+    aes(x = UMAP_1, y = UMAP_2, text = node),
+    color = "black",
+    size = 1.5
+  )
+
+library(plotly)
+ggplotly(p, tooltip = "text")
+
+```
+
+
 ```{r define lineages, fig.width=4,fig.height=3}
 
-lin1 <- choose_graph_segments(cds, starting_pr_node="Y_103", ending_pr_node=c("Y_35", "Y_177"), return_list=T)
-lin2 <- choose_graph_segments(cds, starting_pr_node="Y_103", ending_pr_node=c("Y_3", "Y_17"), return_list=T)
-lin3 <- choose_graph_segments(cds, starting_pr_node="Y_103", ending_pr_node="Y_79", return_list=T)
+
+lin1 <- choose_graph_segments(cds, starting_pr_node="Y_20", ending_pr_node=c("Y_81"), return_list=T)
+lin2 <- choose_graph_segments(cds, starting_pr_node="Y_39", ending_pr_node=c("Y_81"), return_list=T)
+lin3 <- choose_graph_segments(cds, starting_pr_node="Y_99", ending_pr_node="Y_91", return_list=T)
 
 colData(cds)$pt <- pseudotime(cds)
 colData(cds)$lineage_1 <- ifelse(rownames(colData(cds)) %in% lin1$cells, colData(cds)$pt, NA)
@@ -904,7 +933,7 @@ plotting <- colData(cds) %>%
 library(ggpubr)
 my_comparisons <- list(c("d69_allo", "d69_syn"))
 
-plotting %>%
+s1e <- plotting %>%
   select(sample,group,tissue,time,synallo,monocle_clusters,assigned_cell_type,monocle, cell_id) %>%
   mutate(lineage1=ifelse(cell_id %in% lin1$cells, monocle,NA)) %>%
   # filter(monocle_clusters %in% c("1", "5", "2", "4", "9")) %>%
@@ -927,10 +956,11 @@ plotting %>%
   labs(x=c())+
   ggtitle("")+
   labs(x=c(),y="Monocle3 pseudotime l1")
+s1e
 
 
 
-s1e <- plotting %>%
+plotting %>%
   select(sample,group,tissue,time,synallo,monocle_clusters,assigned_cell_type,monocle, cell_id) %>%
   mutate(lineage2=ifelse(cell_id %in% lin2$cells, monocle,NA)) %>%
   #filter(monocle_clusters %in% c("1", "5", "2", "4", "9")) %>%
@@ -953,7 +983,7 @@ s1e <- plotting %>%
   labs(x=c())+
   ggtitle("")+
   labs(x=c(),y="Monocle3 pseudotime l2")
-s1e
+
 
 ggsave("suppl/suppl7.pdf", width=4, height=3,device = cairo_pdf)
 
