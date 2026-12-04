@@ -6,16 +6,14 @@ Code and documentation accompanying the scRNA-seq analysis in:
 > preparation). Corresponding author: Katarina Riesner
 > (katarina.riesner@charite.de).
 
-This repository documents the single-cell RNA-seq analysis behind **Figure 3**
+This repository documents the single-cell RNA-seq analysis for **Figure 3**
 and **Supplementary Figures 4 and 5**: an endothelial-to-mesenchymal transition
-(EndMT) trajectory in colon CD45-negative cells, comparing a murine
-allogeneic (cGVHD) vs. syngeneic haploidentical bone-marrow-transplant model
-at day 69 post-transplant.
+(EndMT) trajectory in colon CD45-negative cells.
 
 ## Data availability
 
 - **Raw and processed sequencing data**: deposited at NCBI GEO under
-  accession **GSExxxxxx** (placeholder — update once assigned).
+  accession **GSExxxxxx**.
 - **Seurat object** (post-QC, integrated; input to `analysis/02_pseudotime_and_figures.Rmd`,
   which reproduces Fig1/SFig1/suppl1-8 from it): `sobj_standard_colon_cd45_neg_d69_only.rds`,
   deposited on Zenodo/Figshare, DOI **TBD**.
@@ -28,12 +26,11 @@ at day 69 post-transplant.
   ambient-RNA removal.
 - `analysis/01_qc_and_integration.Rmd` — QC, clustering and CCA integration of
   the two CellBender-corrected samples into `sobj_standard_colon_cd45_neg_d69_only.rds`
-  (copy of `qc_penack_colon_cd45neg_20250911.Rmd`, with cluster-specific file
+  (copy of `qc_penack_colon_cd45neg_20250911.Rmd`, with file
   paths replaced by a configurable `object_dir`/`cellbender_dir`).
 - `analysis/02_pseudotime_and_figures.Rmd` — Acta2+/Pecam1+ subclustering,
   Slingshot/Monocle3 pseudotime trajectory analysis, and generation of
-  Fig1.pdf, SFig1.pdf and suppl1-8.pdf (copy of `20250911_pseudotime.Rmd`,
-  same path adjustment). Takes the Zenodo/Figshare-hosted RDS as input.
+  Fig1.pdf, SFig1.pdf and suppl1-8.pdf. Takes the Zenodo/Figshare-hosted RDS as input.
 - `analysis/sample_table.txt`, `analysis/genes_ct_revised.tsv`,
   `analysis/20250911_sub_cluster_markers.csv` — small supporting data files
   the two notebooks above read directly (sample metadata, a curated
@@ -55,8 +52,6 @@ experiment are used in this manuscript:
 | `d69_Colon_Cd45_neg_Syn_1` | syngeneic (control) | Colon, CD45- | day 69 |
 | `d69_Colon_Cd45_neg_Allo_2` | allogeneic (cGVHD) | Colon, CD45- | day 69 |
 
-(A day-116 colon CD45-negative pair was generated but excluded from this
-analysis.)
 
 ## Software versions
 
