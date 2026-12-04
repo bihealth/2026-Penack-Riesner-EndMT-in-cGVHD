@@ -1,5 +1,7 @@
 # 2026-Penack-Riesner-EndMT-in-cGVHD
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24829903.svg)](https://doi.org/10.5281/zenodo.24829903)
+
 Code and documentation accompanying the scRNA-seq analysis in:
 
 > Riesner K, et al. **Role of mesenchymal cells in cGvHD.** (manuscript in
