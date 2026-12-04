@@ -7,6 +7,5 @@ data/*
 !data/cell_cycle_genes_mouse/*.rds
 
 *.h5ad
-*.html
 .Rproj.user/
 .Rhistory
